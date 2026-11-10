@@ -30,7 +30,7 @@ The "gold file edited before overflow" row is not "a correct fix was discarded".
 Metrics count successful tool calls only (before 2026-11-05 this row counted attempts, 12, with 1 resolved).
 
 Continuous outcomes (median of per-task differences out8k − base, task bootstrap 95% CI): agent seconds +20.8 [+1.4, +50.4]
-(medians 270 vs 302); tool calls +1.0 [0.0, +5.0] (medians 23.5 vs 29.5). First successful gold-file read: tool call 3 in both arms (113, 111 runs). Gold lines first displayed: median tool call 4 (109, 106 runs). This measures access, not understanding.
+(medians 270 vs 302); tool calls +1.0 [0.0, +5.0] (medians 23.5 vs 29.5). The paired time increase was larger on tasks whose base run overflowed, consistent with early termination contributing to the difference (a post-hoc split, not a causal estimate). On the 26 tasks where base overflowed it is +131.9 s [+50.4, +398.6] (medians 273.3 vs 542.5); on the other 94 it is +5.9 s [−20.1, +32.8] (medians 267.8 vs 255.4), with tool calls +0.0 [−1.0, +2.5]. Both come from `analysis/c3_report.py results/c3_run_rows.csv base out8k --exclude <ids>` (added 2026-11-10). First successful gold-file read: tool call 3 in both arms (113, 111 runs). Gold lines first displayed: median tool call 4 (109, 106 runs). This measures access, not understanding.
 
 ## Mechanism
 - vLLM rejects a request when prompt + max_output_tokens > max_model_len. With 16,384 output tokens the prompt ceiling is 16,384;
