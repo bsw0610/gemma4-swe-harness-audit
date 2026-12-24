@@ -2,13 +2,13 @@
 
 Code for an audit of the [Gemma 4 Developer Agent](https://www.kaggle.com/competitions/gemma-4-developer-agent) harness (`swegemma`), written for the competition's paper track.
 
-In the competition's main track (separate from this paper-track audit), the author's one-person team placed 17th of 7,142 teams (Competition Gold). See [Main track result](#main-track-result).
+In the competition's main track (separate from this paper-track audit), the author's one-person team placed 16th of 7,139 teams (Competition Gold). See [Main track result](#main-track-result).
 
 Reproduction notebook: https://www.kaggle.com/code/bsw0610/what-limits-a-small-model-swe-agent-reproduction
 
 ## Main track result
 
-On the main-track [leaderboard](https://www.kaggle.com/competitions/gemma-4-developer-agent/leaderboard), the author's one-person Kaggle team placed 17th of 7,142 teams (Competition Gold, awarded 2026-12-03).
+On the main-track [leaderboard](https://www.kaggle.com/competitions/gemma-4-developer-agent/leaderboard), the author's one-person Kaggle team placed 16th of 7,139 teams (Competition Gold, awarded 2026-12-03).
 
 The two Kaggle submissions selected for final scoring contain configuration only: three YAML files and two Markdown prompts (5,092 bytes unpacked, no `.py` files). `agent.yaml` specifies `gemma-4-31b-it-qat-w4a16-ct` with nine harness tools and defines no sub-agents, adapters or skills. `configs/sampling.yaml` sets `max_output_tokens` to 8,192, and `eval_config.yaml` limits each task to 5 minutes, 100 tool calls and 500 turns; the harness guide's sample submission uses 1 minute, 10 tool calls and 50 turns.
 
