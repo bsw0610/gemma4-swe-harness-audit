@@ -17,7 +17,7 @@ No experimental data, original report, Kaggle kernel or published result changed
 - `tests/` and a GitHub Actions workflow.
 
 ### Changed
-- `README.md`: rewritten around the findings. Details moved to `docs/`.
+- `README.md`: rewritten around the findings. Details moved to `docs/`. A Japanese summary and the author's role were added, and links to the former heading `#main-track-result` work again.
 - `notebook.ipynb`: regenerated with the current scripts. Three explanatory sentences are more precise (two published tables, harness and ADK rules, version of the skill script), every run works in a new temporary folder, and the last cell leaves files alone that were in the output folder before the notebook started. The version published on Kaggle is unchanged.
 - `skill/localize-code/SKILL.md`: names the skipped folders.
 

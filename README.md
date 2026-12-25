@@ -2,9 +2,21 @@
 
 *An empirical audit of code retrieval, context management, and evaluation reliability in the Gemma 4 Developer Agent harness.*
 
+## 日本語の要約
+
+本リポジトリは、ソフトウェアの問題を直すAIについて、モデル本体ではなくモデルを取り巻くプログラムを調べ、確認できたことと確認できていないことを分けて記した調査の記録です。
+
+課題あたり30分・公開プログラム4種の課題を用いる調査環境で、1回に出力できる長さの上限を半分にしたところ、一度に処理できる量を超えて終わった実行は120回中26回から120回中0回になりました。一方、120課題のうち40課題は調査環境にテスト用の部品がなく、修正が正しいか確認できませんでした。確認できた80課題のうち、解決したのは上限を半分にする前が29課題、後が34課題でしたが、偶然の差と区別できないため、解決が増えたとは言えません。
+
+コード検索ツールの比較も扱っています。なお、本調査はKaggle大会「Gemma 4 Developer Agent」論文部門に提出したもので、金メダルを得たメイン部門（7,139チーム中16位・1人参加）とは課題も環境も異なる別個のものです。
+
+## Overview
+
 A software-engineering (SWE) agent is a language model that reads a bug report, searches a code repository and writes a fix. When such an agent fails, the model is an obvious suspect. This project looks at the software around the model instead: the tools that find code, the limits on its working memory, and the tests that decide whether a fix counts.
 
 The subject is `swegemma`, the harness of Kaggle's [Gemma 4 Developer Agent](https://www.kaggle.com/competitions/gemma-4-developer-agent) competition. The evidence is an offline retrieval study on 115 tasks and 320 agent runs with a 31B model.
+
+<a id="main-track-result"></a>
 
 ## Competition result
 
@@ -145,6 +157,12 @@ The run table [`results/c3_run_rows.csv`](results/c3_run_rows.csv) can serve as 
 - **Post hoc parts are exploratory.** The 80-task subset was defined after the runs, because the missing dependencies were found in their output.
 
 More in [Methodology and limitations](docs/methodology.md#limitations).
+
+## Author's role
+
+In the main track, I decided to lower the output length limit and prepared the submitted configuration and prompt files following the host's sample structure. I chose to submit the same files again to observe score variation. Before private scores were released, I compared the public scores of that non-LoRA configuration with those of LoRA submissions and kept those two identical submissions as final picks.
+
+In this separate audit, I defined the scope and contents of the Colab agent experiment (C3). An AI coding agent ran the experiments, and this repository's commits are marked as co-authored with it.
 
 ## Repository structure
 
