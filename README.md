@@ -1,70 +1,127 @@
 # What Actually Limits a Small-Model SWE Agent?
 
-Code for an audit of the [Gemma 4 Developer Agent](https://www.kaggle.com/competitions/gemma-4-developer-agent) harness (`swegemma`), written for the competition's paper track.
+*An empirical audit of code retrieval, context management, and evaluation reliability in the Gemma 4 Developer Agent harness.*
 
-In the competition's main track (separate from this paper-track audit), the author's one-person team placed 16th of 7,139 teams (Competition Gold). See [Main track result](#main-track-result).
+A software-engineering (SWE) agent is a language model that reads a bug report, searches a code repository and writes a fix. When such an agent fails, the model is an obvious suspect. This project looks at the software around the model instead: the tools that find code, the limits on its working memory, and the tests that decide whether a fix counts.
 
-Reproduction notebook: https://www.kaggle.com/code/bsw0610/what-limits-a-small-model-swe-agent-reproduction
+The subject is `swegemma`, the harness of Kaggle's [Gemma 4 Developer Agent](https://www.kaggle.com/competitions/gemma-4-developer-agent) competition. The evidence is an offline retrieval study on 115 tasks and 320 agent runs with a 31B model.
 
-## Main track result
+## Competition result
 
-On the main-track [leaderboard](https://www.kaggle.com/competitions/gemma-4-developer-agent/leaderboard), the author's one-person Kaggle team placed 16th of 7,139 teams (Competition Gold, awarded 2026-12-03).
+**Competition Gold: 16th of 7,139 teams (top 0.22%), as a one-person team** in the competition's main track ([leaderboard](https://www.kaggle.com/competitions/gemma-4-developer-agent/leaderboard)).
 
-The two Kaggle submissions selected for final scoring contain configuration only: three YAML files and two Markdown prompts (5,092 bytes unpacked, no `.py` files). `agent.yaml` specifies `gemma-4-31b-it-qat-w4a16-ct` with nine harness tools and defines no sub-agents, adapters or skills. `configs/sampling.yaml` sets `max_output_tokens` to 8,192, and `eval_config.yaml` limits each task to 5 minutes, 100 tool calls and 500 turns; the harness guide's sample submission uses 1 minute, 10 tool calls and 50 turns.
+The medal and the research are separate. The medal is for a submission to the main track. The audit below was written for the competition's paper track, on other tasks and other hardware, and it does not explain the leaderboard score. The [competition retrospective](docs/competition-retrospective.md) covers the submission.
 
-The table covers all eight submissions. The final score, 0.20, is the higher private score of the two final picks.
+## Key findings
 
-| Submission | Private | Public |
+1. **Queried with the issue text, the harness's code-search tools found less than a plain keyword search.** Among the first 50 candidates, a BM25 baseline had code that the reference fix changes in 72% of tasks, the best shipped tool in 56%, and the tools of release 0.2.7 in 2%.
+2. **One setting ended about one run in five.** By default, half of the 32,768-token window is reserved for the model's next answer, which left too little room for the conversation. Halving this output limit removed all 26 context overflows in 120 runs and cut empty patches from 29 to 2.
+3. **Fewer crashes did not demonstrably mean more fixes.** Resolved tasks went from 29 to 34 of 80. The interval for this difference includes zero, and two runs of the *same* configuration disagree about as often as the two configurations do.
+4. **A third of the tasks could not be verified in our sandbox.** Missing test dependencies blocked 40 of 120 tasks, so resolved rates use the other 80. We did not check whether the competition's scoring environment has the same gap.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/paired_effects_dark.svg">
+  <img src="assets/paired_effects_light.svg" width="100%" alt="Forest plot of paired differences between the lower and the default output limit. Context overflow falls by 21.7 points and empty patches by 22.5 points, with intervals well below zero. Timeouts, used-up tool budgets and resolved tasks rise slightly, with intervals that include zero.">
+</picture>
+
+*`base` allows 16,384 output tokens per step (the default), `out8k` allows 8,192. A task is judgeable if no missing test dependency blocks its verification.*
+
+| Measurement | Result | Sample |
 |---|---|---|
-| Configuration above, first submission (final pick) | 0.13 | 0.15 |
-| Same archive submitted again (final pick) | 0.20 | 0.17 |
-| Described on Kaggle as "Same agent as first submission, 8 min per task" (Notebook Timeout) | not scored | not scored |
-| LoRA adapter (r16, self-trajectory SFT), 4.5 min per task, 5 submissions (not selected) | 0.12–0.17 | 0.10–0.15 |
+| BM25 baseline, hit@50 | 83 (72.2%) [63.5, 80.0] | 115 tasks |
+| Harness 0.2.7 tools, hit@50 | 2 (1.7%) [0.0, 4.3] | the same 115 tasks |
+| Harness 0.2.11 tools, hit@50 | 35 to 64 (30.4% to 55.7%), depending on the tool | the same 115 tasks |
+| Context overflows, default → halved output limit | 26 → 0, −21.7 points [−29.2, −14.2] | 120 tasks, one run per arm |
+| Empty patches | 29 → 2, −22.5 points [−30.0, −15.0] | 120 tasks, one run per arm |
+| Resolved tasks | 29 → 34, +6.2 points [−1.3, +13.8], McNemar p = 0.18 | 80 judgeable tasks, one run per arm |
+| Tasks that change between resolved and not resolved when the run is repeated | 4 (default), 3 (halved) | 24 judgeable tasks among the 40 repeated |
+| Tasks blocked by missing test dependencies | 40 | 120 tasks |
+| One byte-identical submission, scored twice (main track) | 0.13 and 0.20 | 2 submissions |
 
-The two final-pick archives downloaded from Kaggle are byte-identical (matching SHA-256), yet the two submissions scored 0.13 and 0.20 on the private split. One score is therefore not enough to judge the configuration's effect. The archive itself is not in this repository (see [Data](#data)).
+*Brackets are 95% task-bootstrap intervals. Hit@50: the first 50 candidates contain at least one function or class that the reference fix changes and that is part of the harness's code graph. McNemar: exact test on the tasks where the two configurations differ.*
 
-## Findings
+## Quick reproduction
 
-**C1. Tools against documentation.** In `swegemma` 0.2.7 the documented short-name resolver did not exist. Release 0.2.11 added it, which raises reach from the issue text, but BM25 still leads at k = 50.
+The statistics of the agent experiment can be recomputed on a laptop. This needs [uv](https://docs.astral.sh/uv/), but no GPU, Kaggle account or competition data.
 
-| Strategy (n = 115 tasks with an in-graph gold symbol) | hit@10 | hit@50 | hit@100 |
-|---|---|---|---|
-| 0.2.7 tools, issue identifiers as seeds | 2 | 2 | 2 |
-| 0.2.11 resolver, 1-hop neighbours | 30 | 35 | 35 |
-| 0.2.11 resolver, similarity search with lexical fallback | 42 | 55 | 62 |
-| 0.2.11 `search_similar_code` on the whole issue text (lexical fallback only) | 32 | 64 | 84 |
-| BM25 over AST function and class spans | 51 | 83 | 98 |
+```bash
+git clone https://github.com/bsw0610/gemma4-swe-harness-audit
+cd gemma4-swe-harness-audit
+uv sync --frozen
+uv run python scripts/reproduce_public.py
+```
 
-**C2. A localisation skill.** `skill/localize-code/` uses only the standard library and reaches an in-graph gold symbol in its default top 15 for 51.3% of tasks offline (95% CI [42.6, 60.0], n = 115). The reference agent never called it in 8 runs, and its first successful read of a gold file came within a few tool calls.
+The script validates the published run table and writes `outputs/summary.md`, the result tables and the figures. It reanalyses published data. It does not rerun the agent, and it copies the retrieval counts from the reports.
 
-**C3. Context overflow.** On 120 tasks with `swegemma` 0.2.7, the default `max_output_tokens` of 16,384 ended 26 runs in a context-window error. Halving it removed all of them, and resolved tasks rose from 29 to 34 of the 80 tasks not blocked by missing test dependencies (+6.2 pp, 95% CI [−1.3, +13.8]). The subprocess sandbox skips test dependencies, which blocks verification of the other 40 tasks there. Whether the scoring image has those packages was not checked. Release 0.2.11 submits work in progress when a run overflows; we did not re-run the experiment on it.
+The [Kaggle notebook](https://www.kaggle.com/code/bsw0610/what-limits-a-small-model-swe-agent-reproduction) recomputes the retrieval results from the competition files. [Reproducibility](docs/reproducibility.md) describes all levels, including what cannot be reproduced.
 
-Details and limits are in `reports/`, starting with `reports/harness_0_2_11_recheck.md`.
+## Research questions and method
 
-## Reusable resources
+### C1. Do the harness's tools reach the code to fix?
 
-These work outside this paper, and the three scripts use only the Python standard library.
+The harness offers tools that walk a graph of the repository's functions. For 115 tasks, we seeded these tools from the issue text and checked whether their results contain a function or class that the reference fix changes. BM25, a standard keyword ranking, served as the baseline.
 
-| Resource | What it does | Needs |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/retrieval_hits_dark.svg">
+  <img src="assets/retrieval_hits_light.svg" width="100%" alt="Bar chart of the share of 115 tasks with a correct function or class among the first 10, 50 and 100 candidates. BM25 leads at every length with 44, 72 and 85 percent. The best result of a harness tool is 37, 56 and 73 percent, from the resolver with similarity search at 10 and from the whole-issue search at 50 and 100. The 0.2.7 tools stay at 2 percent.">
+</picture>
+
+- In release 0.2.7 the documented short-name lookup did not exist, so names from an issue text almost never matched. Release 0.2.11 added it.
+- The tools search the whole graph, while BM25 ranks only code outside tests and docs. This compares the tools as shipped, not ranking methods on one corpus.
+- This is a test of fixed queries, not of an agent. In the C3 runs below, the agent read a file that the reference fix changes in 113 and 111 of 120 runs, with a median of three tool calls to get there. These rates therefore do not show that retrieval caused failed fixes.
+
+Reports: [C1](reports/c1_results.md), [re-check on 0.2.11](reports/harness_0_2_11_recheck.md).
+
+### C2. Does a localisation skill help?
+
+`skill/localize-code/` ranks a repository's functions and classes against the issue text. Offline, the default list of 15 contained a function or class that the reference fix changes and that is part of the code graph for 51.3% of the 115 tasks [42.6, 60.0], measured with the competition version of the script. In 8 pilot and pre-flight runs the agent never called it, so its effect on an agent is unknown. Report: [C2](reports/c2_results.md).
+
+### C3. What does the output limit do?
+
+The server rejects a request when the prompt plus `max_output_tokens` exceeds the 32,768-token window. The default of 16,384 leaves half of the window for the prompt. We ran the organisers' sample agent, without its adapter and sub-agent, on 120 tasks with 16,384 (`base`) and with 8,192 (`out8k`), and repeated 40 of the tasks a month later. Each run had a budget of 100 tool calls and 30 minutes.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/outcome_counts_dark.svg">
+  <img src="assets/outcome_counts_light.svg" width="100%" alt="Bar chart of outcomes in 120 runs per arm. With the default limit there are 26 context overflows, 29 empty patches, 1 timeout and 9 runs that used all tool calls. With the halved limit there are 0, 2, 4 and 12.">
+</picture>
+
+- **The operational effect is clear.** No run overflowed with the lower limit, in 120 main runs or in 40 repeated ones.
+- **The effect on fixes is not.** Only 2 of the 7 tasks that `out8k` alone resolved had an overflow in the base run.
+- **Single runs are noisy.** On the repeated tasks, two runs of the same configuration gave a different result about as often as one run of each configuration did.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/repeatability_dark.svg">
+  <img src="assets/repeatability_light.svg" width="100%" alt="Dot plot of the share of repeated tasks whose outcome differs between two runs. On whether a task is resolved, repeated runs of one arm differ on 4 and 3 of 24 judgeable tasks, and the two arms differ on 3 and 6. On context overflow, base differs from itself on 12 of 40 tasks and out8k on none.">
+</picture>
+
+Reports: [C3](reports/c3_results.md) and an [exploratory post-competition analysis](reports/post_competition_analysis.md) by project, overflow, resource use and reliability. [Methodology](docs/methodology.md) defines the samples and terms.
+
+## Competition solution
+
+The final main-track submission is a small configuration of the harness: one Gemma 4 31B agent with nine built-in tools, no adapter, no sub-agent and no custom code. Compared with the organisers' sample it is simpler and has larger time and tool budgets.
+
+- Five submissions with a LoRA adapter scored 0.12 to 0.17 on the private leaderboard and were not selected.
+- The final archive was submitted twice. The two byte-identical files scored 0.13 and 0.20, and the higher one counts. Do not read the final score as the expected score of this configuration.
+
+The [retrospective](docs/competition-retrospective.md) has the configuration, all eight submissions and the limits of this evidence.
+
+## Reusable tools
+
+The scripts need only the Python standard library.
+
+| Tool | What it does | Tested with |
 |---|---|---|
-| `skill/localize-code/` | Ranks a Python repository's functions and classes against issue text (BM25 over `ast` spans) and prints the top symbols and files in under 4,000 characters. Copy the folder into a submission's `skills/`. | Any Python repository |
-| `analysis/gold_core.py` | Maps the changed lines of a Python unified diff to the innermost enclosing `def` or `class` of the base file, or to module scope, so localisation can be scored by symbol. Change blocks holding only blank lines, outside strings, are skipped. | The patch and the base file |
-| `analysis/trace_metrics.py` | Reads one harness trace and reports when the agent first mentioned, read, displayed the lines of and edited a gold file, and whether it called the skill. | A trace and `tasks.jsonl`; tested on traces from `swegemma` 0.2.7 |
-| `results/c3_run_rows.csv` | Outcomes for 320 runs of the reference agent without its LoRA adapter and sub-agent (120 tasks in two arms, 40 of them repeated), to compare your own agent against. Token counts and trace metrics cover the first repetition. Leave out the 40 tasks in `results/c3_unjudgeable_tasks.csv` when you compare resolved rates. | Nothing |
+| [`localize.py`](skill/localize-code/scripts/localize.py) | Ranks the functions and classes of a Python repository against an issue text | unit tests, a replica of the harness sandbox |
+| [`gold_core.py`](analysis/gold_core.py) | Maps the changed lines of a unified diff to the enclosing function or class, to score localisation by symbol | unit tests. Its competition version recovered 1,821 of 1,821 synthetic edits (`kaggle/gold_mutation/`) |
+| [`trace_metrics.py`](analysis/trace_metrics.py) | Reports when an agent first mentioned, opened, displayed and edited the right file | hand-made traces; during the competition, traces from `swegemma` 0.2.7 |
+| [`validate_data.py`](analysis/validate_data.py) | Checks a table of paired agent runs for duplicates, missing pairs and impossible values | unit tests |
 
 ```bash
 # Rank a repository's functions and classes against an issue
 python3 skill/localize-code/scripts/localize.py --root /path/to/repo "issue text"
-```
 
-```bash
-# Measure one run
+# Measure one harness trace (tasks.jsonl is part of the competition data)
 python3 analysis/trace_metrics.py trace_<id>.json <id> data/raw/tasks.jsonl
-```
-
-```bash
-# Run the gold rule's regression cases
-python3 analysis/test_gold_core.py
 ```
 
 ```python
@@ -75,46 +132,42 @@ hunks = parse_patch(patch)["pkg/mod.py"]
 list(attribute(hunks, base_source))  # [(0, 'A.f', 'def', 3, 'replace')]: hunk, symbol, kind, line, block type
 ```
 
-Evidence and limits:
-- **Skill.** Offline, an in-graph gold symbol is in its top 15 for 51.3% of 115 tasks. The reference agent did not call it in 8 runs, so check your own traces to see whether your agent does.
-- **Gold rule.** 14 regression cases, and a mutation test on all 129 snapshots (`kaggle/gold_mutation/`) attributes 1,821 of 1,821 synthetic patches correctly.
-- **Trace metrics.** They measure access, not understanding, and do not parse shell output beyond checking that it is non-empty.
+To use the skill in a submission, copy `skill/localize-code/` into its `skills/` folder and add `skills: [skills/localize-code]` to `agent.yaml`. The agent in our runs ignored it, so check your own traces.
 
-## Layout
+The run table [`results/c3_run_rows.csv`](results/c3_run_rows.csv) can serve as a baseline for other agents on these tasks. Leave out the 40 tasks in [`results/c3_unjudgeable_tasks.csv`](results/c3_unjudgeable_tasks.csv) when you compare resolved rates, and note that `fastapi_14851` passes without any change.
+
+## Limitations
+
+- **320 runs are not 320 independent tasks.** They are 120 tasks in two arms, plus a repetition of 40 of them. Comparisons use n = 120, 80, 40 or 24.
+- **The study was too small to settle the effect on fixes.** If the observed rates were the true ones, a new study would need about 240 judgeable tasks for an 80% chance of detecting the difference at the 5% level.
+- **Four public Python projects.** fastapi and rich supply 88% of the C3 tasks. The competition scored private repositories.
+- **One model and one setup.** The runs used a quantized 31B model on one A100, harness 0.2.7, 100 tool calls and 30 minutes per task. The overflow rate belongs to this budget, because the context fills up as a run goes on. Release 0.2.11 submits unfinished work when a run overflows. The experiment was not repeated on it.
+- **Post hoc parts are exploratory.** The 80-task subset was defined after the runs, because the missing dependencies were found in their output.
+
+More in [Methodology and limitations](docs/methodology.md#limitations).
+
+## Repository structure
 
 | Path | Contents |
 |---|---|
-| `notebook.ipynb`, `src/` | The reproduction notebook and its generator |
-| `kaggle/` | Scripts that need the snapshots, and notebook metadata |
-| `analysis/` | Reports, reach, trace metrics, tests |
-| `colab/` | C3 experiment runner (GPU) |
-| `skill/localize-code/` | The skill, ready to drop into a submission's `skills/` folder |
-| `results/c3_run_rows.csv` | One row per C3 run: outcomes and token counts, with no issue text, code or patches |
-| `results/c3_unjudgeable_tasks.csv` | The 40 C3 tasks whose verification is blocked by missing test dependencies in the subprocess sandbox, with the cause |
-| `reports/` | Results for each contribution |
+| `reports/` | Original reports C1 to C3, the 0.2.11 re-check, and the post-competition analysis |
+| `docs/` | [Retrospective](docs/competition-retrospective.md), [methodology](docs/methodology.md), [reproducibility](docs/reproducibility.md) |
+| `results/` | Public tables and their [data dictionary](results/README.md) |
+| `scripts/` | One-command reproduction and figures |
+| `analysis/` | Statistics, attribution of the reference fix to functions ("gold" symbols), trace metrics, validation |
+| `skill/localize-code/` | The localisation skill |
+| `notebook.ipynb`, `src/` | The Kaggle notebook and its generator |
+| `kaggle/`, `colab/` | Scripts that ran on Kaggle (snapshots) and in Colab (GPU) |
+| `tests/` | Test suite: `uv run python -m unittest discover -s tests` |
 
-## Reproduce
+The [changelog](CHANGELOG.md) separates post-competition work from the earlier state.
 
-The notebook recomputes the paper's tables and Figure 1 on a Kaggle CPU from the competition files. It takes under 40 minutes. Attach the competition and [the wheelhouse dataset](https://www.kaggle.com/datasets/metric/gemma-4-developer-agent-wheelhouse), and run it.
+## Data availability
 
-To work locally, join the competition and download its data into `data/raw/`. The snapshots stages run only on Kaggle.
+The competition rules restrict redistribution of competition data (section 4.b). This repository contains per-run metrics and aggregate results of our own runs. It contains no raw competition files, source snapshots, patches or traces, and no issue text except one short quotation in `reports/c3_results.md`. The main-track submission archive is not included either.
 
-```bash
-uv sync
-uv run python src/make_notebook.py
-uv run python analysis/c3_report.py results/c3_run_rows.csv base out8k
-```
+## Citation and license
 
-`analysis/reach_0211.py` and `analysis/test_overflow_salvage.py` need throwaway environments, because they use the harness wheels. `reports/harness_0_2_11_recheck.md` gives the commands.
+Use [`CITATION.cff`](CITATION.cff) or GitHub's "Cite this repository". The accompanying paper-track text is on [Kaggle](https://www.kaggle.com/competitions/gemma-4-developer-agent-paper/writeups/what-actually-limits-a-small-model-swe-agent-a-ge).
 
-The GPU runs are not bit-reproducible, and `reports/c3_results.md` measures how much they vary. They ran on one A100 in Colab, not on the scoring hardware, so official scores can differ.
-
-## Data
-
-The competition rules restrict redistribution of competition data (section 4.b). This repository bundles no raw competition files, issue text, source snapshots or patches. It does include aggregate results and per-run metrics of our own runs (`results/c3_run_rows.csv`, `results/c3_unjudgeable_tasks.csv`). Scripts rebuild the task-level tables from the competition files.
-
-The main-track submission archive is not included in this repository.
-
-## License
-
-Apache 2.0, see `LICENSE`. Independent work; not affiliated with or endorsed by Google or Kaggle.
+Apache 2.0, see [`LICENSE`](LICENSE). Independent work; not affiliated with or endorsed by Google or Kaggle.

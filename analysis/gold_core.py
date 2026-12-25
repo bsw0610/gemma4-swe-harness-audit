@@ -1,4 +1,5 @@
-"""Gold-location core shared by the Kaggle kernel (kaggle/gold_ast) and local regression tests.
+"""Gold-location core. kaggle/gold_ast and kaggle/gold_mutation embed the competition-era copy that produced the reported numbers;
+this file is the reusable version. It differs from that copy only in the fixes listed under "Post-competition fixes".
 
 attribute(patch_hunks, src) maps every changed old-file line of a code file to the innermost
 enclosing def/class of the base snapshot (ast).
@@ -16,6 +17,18 @@ Rules (v2, after Codex audit A01/A11):
 - '\\ No newline at end of file' lines are ignored; '+++ /dev/null' (deleted files) are skipped.
 - Whitespace-only blocks (every removed old line and every added line is blank) are formatting, not gold: skipped,
   unless they lie inside a multi-line string literal (tokenize), where blank lines are part of the value (N06).
+
+Post-competition fixes (tests/test_gold_attribution.py). Each one makes the code follow the rules above in a case where the
+competition-era copy did not; all other patches give the same result in both. Whether a competition patch contains such a case
+has not been checked, because the patches are not in this repository.
+- Inside a hunk, the line counts of its "@@" header decide what is patch body: a removed line that starts with "-- " (or an
+  added one with "++ ") is not a "--- " / "+++ " file header.
+- Only newlines end a line. A form feed or U+2028 inside a line no longer shifts the line numbers after it.
+- A decorator added between an existing decorator and its def belongs to that definition, as one added above it does.
+- A blank line inside a multi-line f-string counts as part of the string (Python 3.12+ tokenizes f-strings separately).
+- File headers may carry a tab and a timestamp or a quoted path, and the base file may start with a byte-order mark.
+Known limit: an insertion is placed by the indentation of its first non-blank line, so one that starts with a comment in
+column 0 is attributed to the module even inside a function.
 """
 import ast
 import io
@@ -26,20 +39,37 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 TEST_RE = re.compile(r"(^|/)tests?/|(^|/)test_[^/]*$|_test\.py$")
 
 
+def split_lines(text):
+    """Lines as git and ast count them; str.splitlines also breaks on form feeds and Unicode separators."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def header_path(text):
+    """Path from a "--- " / "+++ " header: no timestamp, no a/ or b/ prefix, C-style quoting undone."""
+    p = text.split("\t")[0].strip()
+    if len(p) > 1 and p[0] == p[-1] == '"':
+        p = ast.literal_eval("b" + p).decode("utf-8", "replace")
+    return p[2:] if p.startswith(("a/", "b/")) else p
+
+
 def code_file(path):
     return path.endswith(".py") and not TEST_RE.search(path) and not path.startswith(("docs/", "docs_src/"))
 
 
 def parse_patch(patch):
     """{path: [hunk]}; hunk = {'old_start', 'header', 'blocks': [{'removed': [old line nos], 'added': [text],
-    'after': old line no. preceding the block}]}"""
-    files, cur, hunk, old, block = {}, None, None, 0, None
-    for line in patch.splitlines():
-        if line.startswith("--- "):
+    'after': old line no. preceding the block}], 'old_path': path before the patch, or None}"""
+    files, cur, hunk, old, block, old_path = {}, None, None, 0, None, None
+    left_old = left_new = 0  # body lines the current hunk header still announces
+    for line in split_lines(patch):
+        body = hunk is not None and ((left_old > 0 and line[:1] == "-") or (left_new > 0 and line[:1] == "+"))
+        if line.startswith("--- ") and not body:
+            old_path = header_path(line[4:])
             continue
-        if line.startswith("+++ "):
-            p = line[4:].strip()
-            cur = None if p == "/dev/null" else (p[2:] if p.startswith("b/") else p)
+        if line.startswith("+++ ") and not body:
+            p = header_path(line[4:])
+            cur = None if p == "/dev/null" else p
             if cur is not None:
                 files.setdefault(cur, [])
             hunk = None
@@ -49,7 +79,8 @@ def parse_patch(patch):
         m = HUNK_RE.match(line)
         if m:
             old = int(m.group(1)) if (m.group(2) is None or m.group(2) != "0") else int(m.group(1)) + 1
-            hunk = {"old_start": int(m.group(1)), "header": line, "blocks": []}
+            left_old, left_new = (int(g) if g is not None else 1 for g in (m.group(2), m.group(4)))
+            hunk = {"old_start": int(m.group(1)), "header": line, "blocks": [], "old_path": old_path}
             files[cur].append(hunk)
             block = None
             continue
@@ -62,16 +93,20 @@ def parse_patch(patch):
             if line.startswith("-"):
                 block["removed"].append(old)
                 old += 1
+                left_old -= 1
             else:
                 block["added"].append(line[1:])
+                left_new -= 1
         else:
             block = None
             old += 1
+            left_old -= 1
+            left_new -= 1
     return files
 
 
 def scopes(src):
-    """[(start, end, qualname, kind, col)] for every def/class; start includes decorators."""
+    """[(start, end, qualname, kind, col, line of the def/class keyword)] for every def/class; start includes decorators."""
     tree = ast.parse(src)
     out = []
 
@@ -81,7 +116,7 @@ def scopes(src):
                 q = f"{prefix}.{ch.name}" if prefix else ch.name
                 start = min([ch.lineno] + [d.lineno for d in ch.decorator_list])
                 kind = {ast.FunctionDef: "def", ast.AsyncFunctionDef: "async_def", ast.ClassDef: "class"}[type(ch)]
-                out.append((start, ch.end_lineno, q, kind, ch.col_offset))
+                out.append((start, ch.end_lineno, q, kind, ch.col_offset, ch.lineno))
                 walk(ch, q)
             else:
                 walk(ch, prefix)
@@ -112,7 +147,7 @@ def insertion_owner(sc, a, added, lines):
     top = [t for t in nonblank if _indent(t) == ind]
     decorator_only = top[0].lstrip().startswith("@") and not any(DEF_RE.match(t) for t in top)
     if decorator_only:
-        nxt = [x for x in sc if x[0] == a + 1 and x[4] == ind]
+        nxt = [x for x in sc if x[0] <= a + 1 <= x[5] and x[4] == ind]
         if nxt:
             return min(nxt, key=lambda x: x[1] - x[0])
     a2 = a
@@ -124,11 +159,17 @@ def insertion_owner(sc, a, added, lines):
 
 def string_continuation_lines(src):
     """Old line numbers that lie inside a multi-line string literal (after its first line)."""
-    out = set()
+    out, open_fstrings = set(), []
+    starts = {getattr(tokenize, n, None) for n in ("FSTRING_START", "TSTRING_START")} - {None}  # absent before 3.12 / 3.14
+    ends = {getattr(tokenize, n, None) for n in ("FSTRING_END", "TSTRING_END")} - {None}
     try:
         for tok in tokenize.generate_tokens(io.StringIO(src).readline):
             if tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
                 out.update(range(tok.start[0] + 1, tok.end[0] + 1))
+            elif tok.type in starts:
+                open_fstrings.append(tok.start[0])
+            elif tok.type in ends:
+                out.update(range(open_fstrings.pop() + 1, tok.end[0] + 1))
     except (tokenize.TokenError, IndentationError, SyntaxError):
         pass
     return out
@@ -136,8 +177,9 @@ def string_continuation_lines(src):
 
 def attribute(hunks, src):
     """Yield (hunk_index, qualname | '<module>', kind, line, block_type)."""
+    src = src.removeprefix("\ufeff")
     sc = scopes(src)
-    lines = src.splitlines()
+    lines = split_lines(src)
     in_string = string_continuation_lines(src)
     for hi, h in enumerate(hunks):
         seen = set()

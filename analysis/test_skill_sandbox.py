@@ -124,11 +124,13 @@ def main():
         query = "render_markup breaks console markup"
         for label, code in [("args dict", wrapper(script_args={"query": query})),
                             ("positional", wrapper(positional_args=[query])),
-                            ("stale --root /workspace", wrapper(script_args={"root": "/workspace", "query": query}))]:
+                            ("stale --root /workspace", wrapper(script_args={"root": "/workspace", "query": query})),
+                            ("--root .", wrapper(script_args={"root": ".", "query": query}))]:
             r = run_like_subprocess_sandbox(ws, tmp, code)
             assert r.returncode == 0, (label, r.returncode, r.stdout, r.stderr)
             assert "pkg/render.py:1  render_markup" in r.stdout, (label, r.stdout)
             assert "localize.py" not in r.stdout, (label, "ranked the skill's own temp dir", r.stdout)
+            assert ".adk_exec" not in r.stdout, (label, "ranked the harness wrapper", r.stdout)
             print(f"{label}: ok -> {r.stdout.splitlines()[1].strip()}")
 
         after = subprocess.run(["git", "status", "--porcelain", "--ignored"], cwd=ws, capture_output=True, text=True).stdout

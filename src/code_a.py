@@ -16,14 +16,14 @@ else:
     WHEEL = PROJECT / "work/harness_0_2_11/wheels/swegemma-0.2.11-py3-none-any.whl"
 
 # Intermediate files stay outside /kaggle/working; aggregate results remain in cell outputs.
-W = str(Path(tempfile.gettempdir()) / "g4swe")
+W = tempfile.mkdtemp(prefix="g4swe-")  # a new folder for every run, so nothing has to be deleted first
 WORK = Path(W)
-shutil.rmtree(WORK, ignore_errors=True)
 for d in ("analysis", "kaggle/gold_ast", "kaggle/bm25", "kaggle/gold_mutation", "kaggle/skill_eval", "kaggle/unjudgeable", "results", "reports", "data", "work/c1", "work/c2"):
     (WORK / d).mkdir(parents=True)
 (WORK / "data/raw").symlink_to(INPUT, target_is_directory=True)
 FINAL = Path("/kaggle/working") if ON_KAGGLE else WORK / "final"
 FINAL.mkdir(exist_ok=True)
+ALREADY = {p.name for p in FINAL.iterdir()}  # other files in the output folder are left alone at the end
 print("environment:", "Kaggle" if ON_KAGGLE else "local dry run with cached kernel outputs")
 print("graphs:", len(list(INPUT.glob("graphs/*.json"))), "embeddings:", len(list(INPUT.glob("embeddings/*.npz"))))
 
@@ -242,8 +242,11 @@ run(["analysis/c3_overflow_edits.py", "results/c3_run_rows.csv"])
 # ===== CELL: closing =====
 # Keep intermediate files outside /kaggle/working: only the figure remains as an output file.
 if ON_KAGGLE:
-    for p in Path("/kaggle/working").iterdir():
-        if p.name != fig.name and p.suffix != ".ipynb":
+    def ours():
+        return [p for p in FINAL.iterdir() if p.suffix != ".ipynb" and (p.name == fig.name or p.name not in ALREADY)]
+
+    for p in ours():
+        if p.name != fig.name:
             shutil.rmtree(p) if p.is_dir() else p.unlink()
-    check("files left in /kaggle/working", sorted(p.name for p in Path("/kaggle/working").iterdir() if p.suffix != ".ipynb"), [fig.name])
+    check("files left in /kaggle/working by this notebook", [p.name for p in ours()], [fig.name])
 print(len(CHECKS), "checks passed")

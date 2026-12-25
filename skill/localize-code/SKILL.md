@@ -5,8 +5,8 @@ description: Rank the repository's functions and classes by relevance to the iss
 
 # localize-code
 
-Run `scripts/localize.py` with the issue text as the query. It walks `/workspace`, skips tests, docs and
-virtual environments, parses every Python file with `ast`, and ranks files and functions/classes by BM25
+Run `scripts/localize.py` with the issue text as the query. It walks the task repository, skips tests, docs, examples,
+benchmarks, build output and virtual environments, parses every Python file with `ast`, and ranks files and functions/classes by BM25
 similarity to the query. It only reads files and writes nothing.
 
 Output (under 4,000 characters):

@@ -5,7 +5,8 @@ gold `patch` from tasks.jsonl. Standard library only; gold is recomputed from th
 
 Definitions (step = 1-based ordinal of the tool call among all tool calls in the trace, in emission order):
 - gold files: code files (gold_core.code_file) changed by the gold patch that exist in the base snapshot
-  (a file whose only hunk is "@@ -0,0" is new and cannot be opened; it is excluded).
+  (a file whose only hunk is "@@ -0,0" is new and cannot be opened; it is excluded, and so is an existing empty file that the
+  patch fills, which has the same hunk). A renamed file counts under its old path, the one the agent can open.
 - gold lines: per gold file, the base-snapshot lines the patch removes, plus both neighbours of every pure insertion.
 - mention: a gold file path appears in a tool response (grep/find output, graph tools, skill output, ...).
 - open: a successful read_file on a gold file that returned content, or a successful read-like run_command (READ_CMD) whose
@@ -21,6 +22,11 @@ Definitions (step = 1-based ordinal of the tool call among all tool calls in the
   arms on *_work_step or on seconds (*_s), and use the raw step only within an arm.
 Path match: tool paths are normalised by stripping "/workspace/" and "./"; run_command uses substring match
 (so "cd rich && cat console.py" is not counted as an open; this undercounts opens via run_command only).
+Malformed traces: a missing, null or unreadable field counts as "not recorded" (a call without a response is not a success);
+arguments given as a JSON string are decoded. A file that is not a trace at all (no list of steps) is an error, not a run
+without calls.
+The trace columns of results/c3_run_rows.csv were computed during the competition with the version of commit be3da22. It counted a
+renamed gold file under its new path and did not accept responses stored as JSON objects.
 Run: uv run python analysis/trace_metrics.py <trace.json> <instance_id> [tasks.jsonl]
 """
 import json
@@ -37,27 +43,54 @@ READ_CMD = re.compile(r"\b(cat|sed|head|tail|nl|awk|less|more|grep|rg)\b")
 SKILL_TOOLS = ("run_skill_script", "load_skill", "list_skills", "load_skill_resource")
 
 
+def as_dict(value):
+    """A dict as it is, a JSON object string decoded, anything else as {}."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def as_seconds(value):
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def as_text(content):
+    """Observation content as text: strings as they are, text parts joined, objects as JSON."""
+    if isinstance(content, list):
+        return "".join(str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in content)
+    return json.dumps(content) if isinstance(content, dict) else str(content)
+
+
 def flatten(atif):
     """ATIF v1.7 dict -> [{'step', 'tool', 'args', 'elapsed_s', 'result'}] in call order.
 
     The converter puts consecutive calls in one step's tool_calls[] but attaches only the first response to that step;
     later responses become separate system steps. Responses are therefore paired with calls FIFO per tool name.
+    Known limit: if a call has no response, a later response of the same tool is credited to it.
     """
     calls, pending = [], {}
-    for st in atif.get("steps", []):
-        for tc in st.get("tool_calls") or []:
-            ex = tc.get("extra") or {}
-            c = {"step": len(calls) + 1, "tool": tc.get("function_name", ""), "args": tc.get("arguments") or {},
-                 "elapsed_s": float(ex.get("elapsed_s", (st.get("extra") or {}).get("elapsed_s", 0.0)) or 0.0),
+    if not isinstance(atif, dict) or not isinstance(atif.get("steps"), list):
+        raise ValueError("not an ATIF trace: no list of steps")
+    for st in filter(None, map(as_dict, atif["steps"])):
+        listed = st.get("tool_calls")
+        for tc in filter(None, map(as_dict, listed if isinstance(listed, list) else [])):
+            c = {"step": len(calls) + 1, "tool": str(tc.get("function_name") or ""), "args": as_dict(tc.get("arguments")),
+                 "elapsed_s": as_seconds(as_dict(tc.get("extra")).get("elapsed_s", as_dict(st.get("extra")).get("elapsed_s"))),
                  "result": None}
             calls.append(c)
             pending.setdefault(c["tool"], []).append(c)
-        obs = st.get("observation")
+        obs = as_dict(st.get("observation"))
         if obs:
-            name = (obs.get("extra") or {}).get("tool_name", "")
+            name = str(as_dict(obs.get("extra")).get("tool_name") or "")
             q = pending.get(name)
             if q:
-                q.pop(0)["result"] = str(obs.get("content", ""))
+                q.pop(0)["result"] = as_text(obs.get("content", ""))
     return calls
 
 
@@ -84,7 +117,8 @@ def gold_of(patch):
                 lines.update(b["removed"])
                 if not b["removed"]:
                     lines.update((b["after"], b["after"] + 1))
-        out[path] = lines
+        old = hunks[0].get("old_path")
+        out[old if old and old != "/dev/null" else path] = lines
     return out
 
 
@@ -96,7 +130,11 @@ def shown_range(result):
     if not isinstance(r, dict) or r.get("status") != "ok" or "start_line" not in r:
         return None
     n = len(str(r.get("content", "")).splitlines())
-    return (int(r["start_line"]), int(r["start_line"]) + n - 1) if n else None
+    try:
+        start = int(r["start_line"])
+    except (TypeError, ValueError):
+        return None
+    return (start, start + n - 1) if n else None
 
 
 def succeeded(result):
@@ -153,14 +191,21 @@ def metrics(atif, patch):
             mark("skill", c)
     row = {"n_gold_files": len(gold), "n_tool_calls": len(calls), "tool_counts": json.dumps(by_tool, sort_keys=True),
            "skill_hit": skill_hit, "edited_files": json.dumps(sorted(edited)),
-           "total_tokens": (atif.get("final_metrics") or {}).get("total_tokens")}
+           "total_tokens": as_dict(atif.get("final_metrics")).get("total_tokens")}
     for k, v in first.items():
         row[f"first_{k}_step"], row[f"first_{k}_work_step"], row[f"first_{k}_s"] = v if v else (None, None, None)
     return row
 
 
 if __name__ == "__main__":
+    if len(sys.argv) not in (3, 4):
+        sys.exit("usage: trace_metrics.py <trace.json> <instance_id> [tasks.jsonl]")
     trace, iid = Path(sys.argv[1]), sys.argv[2]
     tasks = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(__file__).resolve().parents[1] / "data/raw/tasks.jsonl"
-    patch = next(json.loads(l)["patch"] for l in open(tasks) if json.loads(l)["instance_id"] == iid)
-    print(json.dumps(metrics(json.loads(trace.read_text()), patch), indent=2))
+    try:
+        patch = next((t["patch"] for t in map(json.loads, open(tasks)) if t["instance_id"] == iid), None)
+        if patch is None:
+            sys.exit(f"trace_metrics: no task {iid!r} in {tasks}")
+        print(json.dumps(metrics(json.loads(trace.read_text()), patch), indent=2))
+    except (OSError, ValueError) as e:  # json.JSONDecodeError is a ValueError
+        sys.exit(f"trace_metrics: {e}")

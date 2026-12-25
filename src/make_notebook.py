@@ -17,6 +17,7 @@ OUT = ROOT / "notebook.ipynb"
 code = {}
 parts = re.split(r"^# ===== CELL: (\w+) =====\n", (HERE / "code_a.py").read_text(), flags=re.M)
 for name, src in zip(parts[1::2], parts[2::2]):
+    assert name not in code, f"two cells named {name}"
     code[name] = src.strip("\n")
 
 # target inside the scratch folder -> repository file
@@ -30,13 +31,13 @@ SOURCES = {t: hashlib.sha256((ROOT / s).read_bytes()).hexdigest() for t, s in EM
 MD = {}
 MD["title"] = """# What Actually Limits a Small-Model SWE Agent? Reproduction Notebook
 
-Companion to the paper-track writeup on the Gemma 4 Developer Agent harness. It recomputes the paper's tables and Figure 1 from the competition files and from one published table of run metrics.
+Companion to the paper-track writeup on the Gemma 4 Developer Agent harness. It recomputes the paper's tables and Figure 1 from the competition files and from two published tables: the run metrics and the list of tasks whose verification was blocked.
 
 Writeup: https://www.kaggle.com/competitions/gemma-4-developer-agent-paper/writeups/what-actually-limits-a-small-model-swe-agent-a-ge. Code and reports: https://github.com/bsw0610/gemma4-swe-harness-audit.
 
 **TL;DR**
 - **C1.** In `swegemma` 0.2.7 the documented short-name resolver did not exist. Release 0.2.11 added it, and reach from the issue text rose, but BM25 still leads every shipped graph policy at k = 50. The tools search the whole graph and BM25 ranks spans outside tests and docs, so this compares the tools as shipped, not ranking methods on one corpus.
-- **C2.** The offline skill puts an in-graph gold symbol in its default top-15 list for about half of the tasks. Two undocumented harness rules break skills until they are handled.
+- **C2.** The offline skill puts an in-graph gold symbol in its default top-15 list for about half of the tasks. Two rules in the harness and ADK code break skills until they are handled.
 - **C3.** With `max_output_tokens` 16,384, about one run in five ends in a context-window error. Halving it removes these errors. The gain in resolved tasks cannot be told apart from run-to-run variation, and missing test dependencies blocked verification of 40 of the 120 tasks in our sandbox.
 """
 MD["bounds"] = """## Definitions and boundaries
@@ -94,7 +95,7 @@ Does expanding BM25's top m units along `calls` edges help at equal budget? The 
 """
 MD["c2"] = """## C2. The offline skill evaluation
 
-The skill script is embedded in the kernel below, unchanged from `skill/localize-code/scripts/localize.py`. It is a separate BM25 implementation from the C1 baseline. Hit rates are for gold symbols in the graph (first column) and for any gold symbol (second column). Run times are left out of this output because they vary between runs.
+The kernel below embeds the skill script as it was when the hit rates were measured. The current `skill/localize-code/scripts/localize.py` handles more unusual files and was not measured again. It is a separate BM25 implementation from the C1 baseline. Hit rates are for gold symbols in the graph (first column) and for any gold symbol (second column). Run times are left out of this output because they vary between runs.
 """
 MD["c3"] = """## C3. Context overflow
 
@@ -142,6 +143,12 @@ ORDER = [("md", "title"), ("md", "bounds"), ("code", "path"), ("md", "sources_no
          ("md", "c1_report"), ("code", "c1_report"), ("md", "c1_embed"), ("code", "embed_stage"), ("md", "c1_reach"), ("code", "reach_stage"), ("code", "table1"), ("md", "c1_read"),
          ("md", "c1_gate"), ("code", "gate"), ("md", "c2"), ("code", "c2_stage"), ("md", "c3"), ("code", "c3_tables"), ("md", "c3_judge"), ("code", "c3_judgeable"), ("md", "c3_read"),
          ("md", "c3_fig"), ("code", "c3_figure"), ("md", "c3_edits"), ("code", "c3_edits"), ("code", "closing"), ("md", "credits")]
+
+
+assert set(code) == {n for k, n in ORDER if k == "code"} and set(MD) == {n for k, n in ORDER if k == "md"}, "a cell is unused or missing"
+for source in EMBED.values():  # %%writefile ends a file with one newline, so anything else would fail the digest check
+    raw = (ROOT / source).read_bytes()
+    assert raw.endswith(b"\n") and b"\r" not in raw, f"{source} must use LF and end with a newline"
 
 
 def hidden(cell):

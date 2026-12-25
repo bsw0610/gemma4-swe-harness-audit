@@ -18,3 +18,16 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[tool.ruff]
+line-length = 140
+# Historical scripts, and notebook cells that share names across cells.
+extend-exclude = ["kaggle", "colab", "notebook.ipynb", "src/code_a.py"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]  # syntax errors, unused or undefined names
+
+[tool.ruff.lint.per-file-ignores]
+# Competition-era scripts, kept as they were.
+"analysis/gold_heuristic.py" = ["F401"]
+"analysis/reach.py" = ["F401"]

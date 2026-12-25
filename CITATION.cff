@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: If you use this code or data, please cite this repository.
+type: software
+title: "What Actually Limits a Small-Model SWE Agent? An empirical audit of the Gemma 4 Developer Agent harness"
+authors:
+  - alias: bsw0610
+repository-code: "https://github.com/bsw0610/gemma4-swe-harness-audit"
+license: Apache-2.0

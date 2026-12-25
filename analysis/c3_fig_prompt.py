@@ -28,14 +28,16 @@ def load(run_dir):
         return [dict(task=r["task"], arm=r["arm"], max_prompt=int(r["max_prompt"]), overflow=r["overflow"] == "True")
                 for r in csv.DictReader(open(run_dir)) if r["rep"] == "1"]
     rows = []
-    for line in open(run_dir / "c3_runs.jsonl"):
+    for line in filter(str.strip, open(run_dir / "c3_runs.jsonl")):
         r = json.loads(line)
         if r["rep"] != 1:  # the figure shows the main run only; repetition 2 is a calibration on 40 tasks
             continue
         trace = json.loads((run_dir / r["arm"] / f"rep{r['rep']}" / "traces" / f"trace_{r['task']}.json").read_text())
         prompts = [s["metrics"]["prompt_tokens"] for s in trace["steps"] if s.get("source") == "agent" and s.get("metrics")]
+        if not prompts:
+            raise ValueError(f"{r['task']}/{r['arm']}: the trace records no prompt tokens")
         rows.append(dict(task=r["task"], arm=r["arm"], max_prompt=max(prompts),
-                         overflow="ContextWindowExceeded" in (r.get("error") or "")))
+                         overflow="ContextWindowExceeded" in (r.get("error") or r.get("harness_error") or "")))
     return rows
 
 
@@ -60,15 +62,16 @@ def main(run_dir, out_png):
         y = i + rng.uniform(-0.22, 0.22, len(sub))
         ovf = np.array([r["overflow"] for r in sub])
         ax.scatter(x[~ovf], y[~ovf], s=22, color=COLOR[arm], edgecolor=SURFACE, linewidth=0.6, zorder=3,
-                   label="base, run finished" if arm == "base" else "out8k (no run overflowed)")
+                   label=f"{arm}, run finished" if ovf.any() else f"{arm} (no run overflowed)")
         if ovf.any():
             ax.scatter(x[ovf], y[ovf], s=22, facecolor=SURFACE, edgecolor=COLOR[arm], linewidth=1.2, zorder=3,
-                       label=f"base, overflow: next request rejected (n = {ovf.sum()})")
+                       label=f"{arm}, overflow: next request rejected (n = {ovf.sum()})")
     ax.set_yticks(range(len(ARMS)), [f"{a}\n(max_output {m})" for a, m in zip(ARMS, ["16,384", "8,192"])], color=INK, fontsize=9)
     ax.set_ylim(-0.5, 1.7)
     ax.set_xlim(4_000, 26_000)
     ax.set_xticks(range(4_000, 26_001, 4_000), [f"{v // 1000}k" for v in range(4_000, 26_001, 4_000)])
-    ax.set_xlabel("Maximum prompt tokens in a run (one dot per run, n = 120 per arm)", color=INK, fontsize=9)
+    sizes = " and ".join(dict.fromkeys(str(sum(r["arm"] == a for r in rows)) for a in ARMS))
+    ax.set_xlabel(f"Maximum prompt tokens in a run (one dot per run, n = {sizes} per arm)", color=INK, fontsize=9)
     ax.tick_params(colors=MUTED, labelsize=8, length=0)
     ax.grid(axis="x", color=GRID, lw=0.6, zorder=0)
     for s in ["top", "right", "left"]:

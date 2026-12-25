@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install the locked environment
+        run: uv sync --frozen
+      - name: Validate the published run table
+        run: uv run --frozen python analysis/validate_data.py --arms base,out8k
+      - name: Run the tests
+        run: uv run --frozen python -m unittest discover -s tests
+      - name: Reproduce the public results
+        run: uv run --frozen python scripts/reproduce_public.py --output-dir "$RUNNER_TEMP/outputs"
+      - name: Check that no tracked file changed
+        run: git diff --exit-code
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RUFF: ruff@0.17.8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check that the lockfile matches pyproject.toml
+        run: uv lock --check
+      - name: Lint
+        run: uvx "$RUFF" check .
+      # Older scripts keep their formatting, so that their history stays readable.
+      - name: Check the format of post-competition code
+        run: uvx "$RUFF" format --check scripts tests analysis/post_competition.py analysis/validate_data.py
