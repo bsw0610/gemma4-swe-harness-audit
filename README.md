@@ -162,7 +162,7 @@ More in [Methodology and limitations](docs/methodology.md#limitations).
 
 In the main track, I decided to lower the output length limit and prepared the submitted configuration and prompt files following the host's sample structure. I chose to submit the same files again to observe score variation. Before private scores were released, I compared the public scores of that non-LoRA configuration with those of LoRA submissions and kept those two identical submissions as final picks.
 
-In this separate audit, I defined the scope and contents of the Colab agent experiment (C3). An AI coding agent ran the experiments, and this repository's commits are marked as co-authored with it.
+In this separate audit, I made the initial design of the Colab agent experiment (C3) after discussing it with an AI coding agent. The agent wrote the code and ran the experiments. I reviewed the code and directed step-by-step revisions and redesigns.
 
 ## Repository structure
 
